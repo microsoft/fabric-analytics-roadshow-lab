@@ -627,7 +627,7 @@ item_stream.lastProgress
 # | Feature | Impact |
 # |---------|--------|
 # | **Vectorized Processing** | Process multiple rows simultaneously using SIMD instructions |
-# | **Native C++ Performance** | 3-10x faster than JVM for compute-intensive operations |
+# | **Native C++ Performance** | Up to ~5x faster than JVM for compute-intensive operations |
 # | **Zero Code Changes** | Automatically accelerates compatible Spark operations |
 # | **Intelligent Fallback** | Seamlessly falls back to Spark for unsupported operations |
 # 
@@ -654,11 +654,11 @@ item_stream.lastProgress
 # 
 # ### 🧪 Let's Benchmark It!
 # 
-# We'll run a **complex analytical query** twice:
-# 1. With **traditional Spark engine**
-# 2. With **Native Execution Engine enabled**
+# We'll run the same **data-quality audit** of our scan-event feed with:
+# 1. The **traditional Spark engine** (JVM)
+# 2. The **Native Execution Engine** enabled (Velox)
 # 
-# **The Query:** A multi-table join analyzing shipment exceptions with aggregations and window functions.
+# To keep the comparison fair, the benchmark utility warms up both engines first, then alternates between them and compares the **median** execution times.
 # 
 # Run the next cell to define our benchmarking utility:
 
@@ -666,57 +666,60 @@ item_stream.lastProgress
 # CELL ********************
 
 from pyspark.sql import DataFrame
+import statistics
 import time
 
-def _benchmark_native_engine(self: DataFrame):
+def _benchmark_native_engine(self: DataFrame, runs: int = 2):
     """
-    Benchmark helper that runs the same query twice:
+    Benchmark helper that compares the same query on both engines:
     1. With Native Execution Engine disabled (traditional Spark)
     2. With Native Execution Engine enabled (Velox-powered)
     
-    Validates that Velox was used and reports the performance difference.
+    Both engines get one warm-up run, then the engines alternate for `runs`
+    measured runs each. Validates that the native runs were executed by the
+    Native Execution Engine and reports the difference between the medians.
     """
-    import time
-
     spark = self.sparkSession
 
-    # Minimize snapshot generation overhead
-    spark.conf.set('spark.microsoft.delta.parallelSnapshotLoading.enabled', True)
-    spark.conf.set('spark.microsoft.delta.snapshot.driverMode.enabled', True)
+    # Read the data from OneLake on every run so both engines do the same work
     spark.conf.set("spark.synapse.vegas.useCache", "false")
-    
-    # ===== Run 1: Traditional Spark Engine =====
-    spark.conf.set("spark.native.enabled", "false")
-    spark.sparkContext.setJobDescription(f"Spark Query (JVM)")
-    
-    start_time_spark = time.time()
-    self.limit(1000).collect()  # Execute query
-    end_time_spark = time.time()
-    
-    duration_spark = (end_time_spark - start_time_spark) * 1000  # Convert to ms
-    print(f"⏱️ Execution time w/ Spark (JVM): {duration_spark:.2f} ms")
 
-    # ===== Run 2: Native Execution Engine =====
-    spark.conf.set("spark.native.enabled", "true")
-    spark.sparkContext.setJobDescription(f"Native Query (Velox)")
-    
-    start_time_native = time.time()
-    q = self.limit(1000)
-    q.collect()  # Execute query
-    end_time_native = time.time()
-    
-    spark.sparkContext.setJobDescription(None)
-    duration_native = (end_time_native - start_time_native) * 1000  # Convert to ms
+    def _run(native: bool):
+        spark.conf.set("spark.native.enabled", "true" if native else "false")
+        spark.sparkContext.setJobDescription("Native Query (Velox)" if native else "Spark Query (JVM)")
+        q = self.select("*")  # Fresh DataFrame so the engine setting applies to a new plan
+        start_time = time.time()
+        q.collect()  # Execute query
+        return time.time() - start_time, q
 
-    # Validate that Velox was actually used
-    execution_plan = q._jdf.queryExecution().executedPlan().toString()
-    assert "Velox" in execution_plan, f"❌ Plan did not contain Velox: {execution_plan}"
+    try:
+        # ===== Warm-up: absorb one-time costs (scaling executors, loading table metadata) =====
+        print("🔥 Warming up both engines...")
+        _run(native=False)
+        _run(native=True)
 
-    # Restore default cache setting
-    spark.conf.set("spark.synapse.vegas.useCache", "true")
+        # ===== Measured runs: alternate traditional Spark (JVM) and Native (Velox) =====
+        durations_spark, durations_native = [], []
+        for i in range(runs):
+            durations_spark.append(_run(native=False)[0])
+            duration, q_native = _run(native=True)
+            durations_native.append(duration)
+            print(f"   Run {i + 1}: Spark (JVM) {durations_spark[-1]:.1f} s | Native (Velox) {durations_native[-1]:.1f} s")
+    finally:
+        spark.sparkContext.setJobDescription(None)
+        spark.conf.set("spark.native.enabled", "true")
+        # Restore default cache setting
+        spark.conf.set("spark.synapse.vegas.useCache", "true")
+
+    # Validate that the Native Execution Engine was actually used (native operators end in "Transformer")
+    execution_plan = q_native._jdf.queryExecution().executedPlan().toString()
+    assert "Transformer" in execution_plan, f"❌ Plan did not use the Native Execution Engine: {execution_plan}"
 
     # Report results
-    print(f"⚡ Execution time w/ Native (Velox): {duration_native:.2f} ms")
+    duration_spark = statistics.median(durations_spark)
+    duration_native = statistics.median(durations_native)
+    print(f"\n⏱️ Median execution time w/ Spark (JVM): {duration_spark:.1f} s")
+    print(f"⚡ Median execution time w/ Native (Velox): {duration_native:.1f} s")
     times_faster = duration_spark / duration_native
     
     if duration_spark > duration_native:
@@ -742,58 +745,42 @@ DataFrame.benchmark_native_engine = _benchmark_native_engine
 
 # ### 🎯 The Benchmark Query
 # 
-# Now let's put the Native Execution Engine to the test with a **complex analytical query** that's perfect for demonstrating NEE performance gains!
+# Now let's put the Native Execution Engine to the test with a **compute-heavy query** that's perfect for demonstrating NEE performance gains!
 # 
-# **What This Query Does:**
-# - 📊 **Analyzes shipment exceptions** (damaged goods, weather delays, vehicle issues, customs holds)
-# - 🔗 **5-way table joins** across shipments, orders, items, customers, and scan events
-# - 🧮 **Multiple aggregations** - counting shipments, customers, summing values, calculating averages
-# - 🕐 **Time-based calculations** - resolution times, late delivery penalties
-# - 🎯 **Complex filtering** - hazardous materials, fragile items, specific exception codes
+# **What This Query Does:** It runs a **data-quality audit** over every event in `silver.shipment_scan_event` - the kind of check you'd run before trusting data coming from scanners, GPS devices, and partners. For each facility and event type it:
+# - 🧹 **Normalizes text** - `upper()`, `trim()`, and `lower()` standardize facility codes, shipment IDs, and event types
+# - 🔎 **Validates formats with regular expressions** - flags malformed event IDs (UUIDs) and tracking numbers
+# - 🔢 **Counts distinct shipments** - a high-cardinality `COUNT(DISTINCT ...)`
+# - 🕐 **Finds the latest scan** - builds a readable `timestamp | employee | device` string and keeps the `MAX()` per group
 # 
-# This is exactly the type of query that benefits most from vectorized execution!
+# **Why this query?** NEE delivers the biggest gains on **compute-intensive** work and smaller gains on simple, I/O-bound scans. String functions, regex matching, and aggregations over string values are where the JVM spends most of its CPU time. For example, Spark's JVM hash aggregation can't keep string values like the `MAX()` above in its fixed-width buffers, so it falls back to a slower **sort-based aggregation**. Velox processes all of it natively with vectorized C++ and hash aggregation.
+# 
+# > ℹ️ The query reads a fixed version of the table (`VERSION AS OF`), so the data doesn't change between runs while the stream keeps writing new events.
 # 
 # **Step 1: See the Results**
 # 
-# First, let's run the query and see what business insights it produces:
+# First, let's run the query and see what the audit finds:
 
 # CELL ********************
 
-from datetime import datetime, timedelta
-bench_ts_str = (datetime.now() - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+# Pin the latest table version so every run reads exactly the same data
+bench_version = spark.sql("DESCRIBE HISTORY silver.shipment_scan_event LIMIT 1").first()["version"]
 
 df = spark.sql(f"""
-    -- Shipment Exception Analysis
-    SELECT 
-        sse.exception_code,
-        i.category,
-        COUNT(DISTINCT sse.shipment_id) as affected_shipments,
-        COUNT(DISTINCT c.customer_id) as affected_customers,
-        SUM(s.declared_value) as value_at_risk,
-        AVG(s.weight) as avg_weight,
-        AVG(s.distance) as avg_distance,
-        COUNT(DISTINCT CASE WHEN s.is_hazardous = true OR s.is_fragile = true THEN sse.shipment_id END) as special_handling_count,
-        ROUND(SUM(CASE WHEN sse_del.event_timestamp > s.committed_delivery_date 
-                  THEN s.late_delivery_penalty_per_day * datediff(sse_del.event_timestamp, s.committed_delivery_date) 
-                  ELSE 0 END), 2) as total_penalties
-    FROM silver.shipment_scan_event TIMESTAMP AS OF '{bench_ts_str}' sse
-    INNER JOIN silver.shipment TIMESTAMP AS OF '{bench_ts_str}' s ON sse.shipment_id = s.shipment_id
-    INNER JOIN silver.order TIMESTAMP AS OF '{bench_ts_str}' o ON s.order_id = o.order_id
-    INNER JOIN silver.item TIMESTAMP AS OF '{bench_ts_str}' i ON o.item_id = i.item_id
-    INNER JOIN silver.customer TIMESTAMP AS OF '{bench_ts_str}' c ON s.customer_id = c.customer_id
-    LEFT JOIN silver.shipment_scan_event TIMESTAMP AS OF '{bench_ts_str}' sse_res ON sse.shipment_id = sse_res.shipment_id 
-        AND sse_res.related_exception_event_id = sse.event_id
-    LEFT JOIN silver.shipment_scan_event TIMESTAMP AS OF '{bench_ts_str}' sse_del ON s.shipment_id = sse_del.shipment_id 
-        AND sse_del.event_type = 'Delivered'
-    WHERE sse.exception_code IS NOT NULL
-      AND sse.exception_code IN ('DAMAGED', 'WEATHER', 'VEHICLE', 'CUSTOMS')
-      AND sse.event_timestamp >= date_sub(current_date(), 180)
-    GROUP BY sse.exception_code, i.category
-    ORDER BY total_penalties DESC, affected_shipments DESC
-    LIMIT 10;
+    -- Scan-Event Data-Quality Audit
+    SELECT
+        upper(trim(facility_id)) AS facility,
+        lower(event_type) AS event_type,
+        COUNT(*) AS scans,
+        COUNT(DISTINCT upper(trim(shipment_id))) AS shipments,
+        SUM(CASE WHEN event_id RLIKE '^[0-9a-f]{{8}}-([0-9a-f]{{4}}-){{3}}[0-9a-f]{{12}}$' THEN 0 ELSE 1 END) AS invalid_event_ids,
+        SUM(CASE WHEN tracking_number RLIKE '^[A-Z]{{6}}[0-9]{{16}}$' THEN 0 ELSE 1 END) AS invalid_tracking_numbers,
+        MAX(concat_ws(' | ', CAST(event_timestamp AS STRING), employee_id, scan_device_id)) AS latest_scan
+    FROM silver.shipment_scan_event VERSION AS OF {bench_version}
+    GROUP BY 1, 2
 """)
 
-display(df)
+display(df.orderBy("facility", "event_type"))
 
 # METADATA ********************
 
@@ -809,11 +796,11 @@ display(df)
 # Now that you've seen the business results, let's measure how much faster the Native Execution Engine makes this query compared to traditional Spark!
 # 
 # The next cell will:
-# 1. **Run the query with traditional Spark** (JVM-based execution)
-# 2. **Run the same query with NEE** (Velox-powered C++ execution)
-# 3. **Compare execution times** and show the performance improvement
+# 1. **Warm up both engines** so one-time startup costs don't skew the results
+# 2. **Alternate between traditional Spark** (JVM-based execution) **and NEE** (Velox-powered C++ execution)
+# 3. **Compare the median execution times** and show the performance improvement
 # 
-# **Execute the cell below to run the benchmark:**
+# **Execute the cell below to run the benchmark** (it takes a minute or two, depending on how much data you've streamed):
 
 # CELL ********************
 
@@ -832,17 +819,28 @@ df.benchmark_native_engine()
 # 
 # **What Just Happened?**
 # 
-# You just witnessed the power of Microsoft Fabric's Native Execution Engine! The same query executed twice:
+# You just witnessed the power of Microsoft Fabric's Native Execution Engine! The same query executed on both engines:
 # 1. **Traditional Spark (JVM)** - Standard Apache Spark execution with row-based processing
 # 2. **Native Engine (Velox)** - Optimized C++ vectorized execution with SIMD operations
 # 
 # **Why Was It Faster?**
 # 
 # The Native Execution Engine accelerated this query through:
-# - ⚡ **Vectorized Joins** - Processing multiple join operations in parallel using CPU SIMD instructions
+# - 🔎 **Native String & Regex Functions** - `upper()`, `trim()`, `concat_ws()`, and `RLIKE` run as vectorized C++ functions instead of row-by-row JVM code
+# - 🧮 **Native Hash Aggregation** - The distinct count and string `MAX()` are aggregated in native hash tables, while the JVM engine falls back to sort-based aggregation
 # - 📦 **Columnar Processing** - Operating on entire columns of data instead of individual rows
 # - 🎯 **Cache-Friendly Operations** - Optimized memory access patterns reduce CPU cache misses
 # - 🚀 **Native Code Execution** - No JVM overhead, garbage collection pauses, or serialization costs
+# 
+# **What Speedup Should You Expect?**
+# 
+# The gain depends on how much of the query is CPU work versus reading data. As a guide, on Fabric Runtime 2.0 we measured:
+# 
+# | Workload | Typical NEE Speedup |
+# |----------|---------------------|
+# | Simple scans, filters, and aggregations (I/O-bound) | ~1.5x |
+# | Large multi-table joins | ~2-3x |
+# | String, regex, and string-aggregation heavy queries (like this audit) | ~4-5x |
 # 
 # **Real-World Business Impact:**
 # 
@@ -867,12 +865,13 @@ df.benchmark_native_engine()
 # - ✅ Falls back to Spark when needed
 # - ✅ Optimizes your queries transparently
 # 
-# > 💡 **Pro Tip:** NEE provides the biggest performance gains for queries with:
+# > 💡 **Pro Tip:** NEE provides the biggest performance gains for compute-intensive queries with:
+# > - String manipulation and regular expressions
+# > - Heavy aggregations, especially `COUNT(DISTINCT ...)` and aggregations over string columns
 # > - Complex multi-table joins
-# > - Heavy aggregations (SUM, COUNT, AVG)
-# > - String operations and filtering
-# > - Window functions
 # > - Large datasets (millions+ rows)
+# >
+# > Simple, I/O-bound queries gain less. To confirm work ran natively, look for operators ending in `Transformer` in the Spark UI query plan.
 # 
 # ---
 
@@ -905,7 +904,7 @@ df.benchmark_native_engine()
 # 
 # ### 🎯 Key Benefits
 # 
-# - **🚀 No Setup Required** - Built-in AI endpoint powered by Azure OpenAI (gpt-4o-mini by default)
+# - **🚀 No Setup Required** - Built-in AI endpoint powered by Azure OpenAI (this lab uses gpt-5-mini)
 # - **💰 Cost-Effective** - No separate AI service costs, consumption billed through Fabric capacity
 # - **⚡ High Performance** - Default concurrency of 200 for fast parallel processing
 # - **🔧 Simple API** - Single line of code to transform your data
@@ -958,7 +957,12 @@ display(df)
 
 # CELL ********************
 
-from synapse.ml.spark.aifunc.DataFrameExtensions import AIFunctions
+import synapse.ml.spark.aifunc as aifunc
+
+# Force AI Functions to use a specific built-in model
+aifunc.default_conf.set_deployment_name("gpt-5-mini")
+aifunc.default_conf.set_reasoning_effort("low")
+aifunc.default_conf.reset_temperature()
 
 # Analyze sentiment of delivery reviews using built-in AI
 df_sentiment = df.select("delivery_review").distinct().limit(10) \
@@ -1164,7 +1168,7 @@ display(df)
 # - **Production Pipelines**: Observing a running Spark Job Definition processing real-time data
 # 
 # #### 4. Native Execution Engine (Velox)
-# - **Dramatic Performance Gains**: Experienced 2-10x faster query execution on real analytical workloads
+# - **Dramatic Performance Gains**: Experienced ~4-5x faster execution on a string- and regex-heavy data-quality audit
 # - **No extra cost**: Enable on new or existing workloads without any cost multipliers. 2x faster jobs == 2x cheaper workloads!
 # 
 # #### 5. AI Functions - Generative AI for Data
@@ -1222,7 +1226,7 @@ display(df)
 # 1. **Start with batch** - Prototype transformations in batch mode, then convert to streaming
 # 2. **Monitor from day one** - Track latency and data quality from the beginning
 # 3. **Leverage AI functions** - Transform unstructured text data into structured insights
-# 4. **Enable Native Execution** - Get 2-10x performance gains for free in your Spark environments
+# 4. **Enable Native Execution** - Get up to ~5x faster compute-intensive queries for free in your Spark environments
 # 5. **Trust Auto Compaction** - Let Fabric optimize your Delta tables automatically
 # 
 # ---
