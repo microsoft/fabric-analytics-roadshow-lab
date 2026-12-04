@@ -752,9 +752,9 @@ DataFrame.benchmark_native_engine = _benchmark_native_engine
 # - 🔎 **Validates formats with regular expressions** - flags malformed event IDs (UUIDs) and tracking numbers
 # - 🔢 **Counts distinct shipments** - a high-cardinality `COUNT(DISTINCT ...)`
 # - 🕐 **Finds the latest scan** - builds a readable `timestamp | employee | device` string and keeps the `MAX()` per group
-# 
+#
 # **Why this query?** NEE delivers the biggest gains on **compute-intensive** work and smaller gains on simple, I/O-bound scans. String functions, regex matching, and aggregations over string values are where the JVM spends most of its CPU time. For example, Spark's JVM hash aggregation can't keep string values like the `MAX()` above in its fixed-width buffers, so it falls back to a slower **sort-based aggregation**. Velox processes all of it natively with vectorized C++ and hash aggregation.
-# 
+#
 # > ℹ️ The query reads a fixed version of the table (`VERSION AS OF`), so the data doesn't change between runs while the stream keeps writing new events.
 # 
 # **Step 1: See the Results**
