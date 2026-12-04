@@ -627,7 +627,7 @@ item_stream.lastProgress
 # | Feature | Impact |
 # |---------|--------|
 # | **Vectorized Processing** | Process multiple rows simultaneously using SIMD instructions |
-# | **Native C++ Performance** | Up to ~5x faster than JVM for compute-intensive operations |
+# | **Native C++ Performance** | This audit measured 5.2x on 123M rows; speedups vary by workload and plan |
 # | **Zero Code Changes** | Automatically accelerates compatible Spark operations |
 # | **Intelligent Fallback** | Seamlessly falls back to Spark for unsupported operations |
 # 
@@ -831,26 +831,34 @@ df.benchmark_native_engine()
 # - 📦 **Columnar Processing** - Operating on entire columns of data instead of individual rows
 # - 🎯 **Cache-Friendly Operations** - Optimized memory access patterns reduce CPU cache misses
 # - 🚀 **Native Code Execution** - No JVM overhead, garbage collection pauses, or serialization costs
-# 
-# **What Speedup Should You Expect?**
-# 
-# The gain depends on how much of the query is CPU work versus reading data. As a guide, on Fabric Runtime 2.0 we measured:
-# 
-# | Workload | Typical NEE Speedup |
-# |----------|---------------------|
-# | Simple scans, filters, and aggregations (I/O-bound) | ~1.5x |
-# | Large multi-table joins | ~2-3x |
-# | String, regex, and string-aggregation heavy queries (like this audit) | ~4-5x |
-# 
-# **Real-World Business Impact:**
-# 
-# | Scenario | Before (Spark) | With NEE | Benefit |
-# |----------|----------------|----------|---------|
-# | 📊 Dashboard Refresh | 5 minutes | 1 minute | Users see insights 5x faster |
-# | 🔄 Hourly ETL Jobs | 2 hours | 30 minutes | Run more frequently or process more data |
-# | 💰 Compute Costs | $1000/month | $300/month | 70% cost reduction on this workload |
-# | 👥 Concurrent Users | 10 users | 30+ users | Support more analysts without slowdowns |
-# 
+#
+# **What Did These Runtime 2.0 Runs Measure?**
+#
+# These are observations from separate runs, not typical or guaranteed speedups. The plan, input size, pool, and
+# executor scaling all affect the result. In the roadshow-scale join, NEE accelerated some downstream operators,
+# but all six joins remained on the JVM.
+#
+# | Query and run | Scan-event rows | JVM -> NEE wall time | Measured speedup |
+# |---------------|-----------------|----------------------|------------------|
+# | Shipment-exception join, roadshow-sized input | 1.16M | 2.265 s -> 2.045 s | 1.11x end to end |
+# | Same join, large-data test (first pair) | 123.3M | 59.647 s -> 25.263 s | 2.36x |
+# | Same join, large-data test (later pair)* | 123.3M | 41.454 s -> 11.655 s | 3.56x |
+# | This string/regex data-quality audit | 123.3M | 60.1 s -> 11.7 s (medians) | 5.2x |
+#
+# The roadshow run's Spark SQL execution durations were 2.139 s and 1.765 s (1.21x); the notebook's wall-clock
+# timer includes surrounding collect overhead, so it reports 1.11x. Both are consistent with a speedup around 1.2x.
+# On the large-data test, the native plan used NEE for all six joins. That test used a different input scale; the
+# later pair also ran with different executor counts (the JVM run scaled from one to five; NEE had five throughout),
+# so its result is not a like-for-like comparison.
+#
+# The current audit is a separate, compute-heavy workload. Its 5.2x result is a measurement on this 123.3M-row
+# dataset, not an expectation for the old join or for every workload. Re-run the benchmark on your own data and
+# check the executed plan to see which operators actually used NEE.
+#
+# **Why Benchmark Your Own Workload?** A speedup does not translate directly into the same end-to-end job or cost reduction.
+# The result depends on the operators NEE can execute, the data volume, and the Spark pool's executor availability.
+# In the audit above, the measured median fell from 60.1 s to 11.7 s; other queries can see smaller gains or no gain.
+#
 # **The Best Part?** 
 # 
 # You don't need to:
@@ -865,13 +873,8 @@ df.benchmark_native_engine()
 # - ✅ Falls back to Spark when needed
 # - ✅ Optimizes your queries transparently
 # 
-# > 💡 **Pro Tip:** NEE provides the biggest performance gains for compute-intensive queries with:
-# > - String manipulation and regular expressions
-# > - Heavy aggregations, especially `COUNT(DISTINCT ...)` and aggregations over string columns
-# > - Complex multi-table joins
-# > - Large datasets (millions+ rows)
-# >
-# > Simple, I/O-bound queries gain less. To confirm work ran natively, look for operators ending in `Transformer` in the Spark UI query plan.
+# > 💡 **Pro Tip:** Don't assume a query will speed up just because it has many joins or rows. Compare both engines on
+# > the same stable input, and inspect the final physical plan to confirm which operators ran natively (`Transformer`).
 # 
 # ---
 
@@ -1168,8 +1171,8 @@ display(df)
 # - **Production Pipelines**: Observing a running Spark Job Definition processing real-time data
 # 
 # #### 4. Native Execution Engine (Velox)
-# - **Dramatic Performance Gains**: Experienced ~4-5x faster execution on a string- and regex-heavy data-quality audit
-# - **No extra cost**: Enable on new or existing workloads without any cost multipliers. 2x faster jobs == 2x cheaper workloads!
+# - **Measured Performance Gain**: One string- and regex-heavy audit ran 5.2x faster on 123.3M scan events; results vary by workload
+# - **No extra NEE charge**: Compare measured runtime and capacity usage on your workload.
 # 
 # #### 5. AI Functions - Generative AI for Data
 # - **Built-in AI**: Using Azure OpenAI directly in Spark DataFrames with no infrastructure
@@ -1226,7 +1229,7 @@ display(df)
 # 1. **Start with batch** - Prototype transformations in batch mode, then convert to streaming
 # 2. **Monitor from day one** - Track latency and data quality from the beginning
 # 3. **Leverage AI functions** - Transform unstructured text data into structured insights
-# 4. **Enable Native Execution** - Get up to ~5x faster compute-intensive queries for free in your Spark environments
+# 4. **Measure Native Execution** - Compare both engines on your data and verify the executed plan; observed speedups are workload-dependent
 # 5. **Trust Auto Compaction** - Let Fabric optimize your Delta tables automatically
 # 
 # ---
