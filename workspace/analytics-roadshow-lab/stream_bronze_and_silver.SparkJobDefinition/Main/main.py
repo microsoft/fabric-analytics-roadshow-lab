@@ -81,7 +81,11 @@ if __name__ == "__main__":
     job_lock = SingletonJobLock(lock_path=lock_path)
     
     if not job_lock.acquire():
-        logger.error("Exiting due to concurrent run prevention")
+        logger.error(
+            "Could not acquire the job lock at %s. If the file remains, remove it manually "
+            "only after confirming the previous run has stopped.",
+            lock_path,
+        )
         spark.stop()
         sys.exit(1)
     

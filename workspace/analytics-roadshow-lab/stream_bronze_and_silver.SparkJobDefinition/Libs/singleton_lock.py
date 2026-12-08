@@ -7,9 +7,10 @@ Spark Job Definition in Microsoft Fabric.
 
 import json
 import logging
+import threading
 import time
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import notebookutils
 
@@ -20,7 +21,7 @@ class SingletonJobLock:
     """
     Distributed lock mechanism to prevent concurrent runs of the Spark Job Definition.
     Uses atomic file creation in OneLake to ensure only one instance runs at a time.
-    Includes heartbeat mechanism to detect and recover from stale locks.
+    A stale lock requires manual cleanup after confirming its job has stopped.
     """
     
     # How often the heartbeat should be updated (seconds)
@@ -34,7 +35,8 @@ class SingletonJobLock:
         self.lock_acquired = False
         self.instance_id = str(uuid.uuid4())
         self._heartbeat_thread = None
-        self._stop_heartbeat = False
+        self._stop_heartbeat = threading.Event()
+        self._lock_file_guard = threading.Lock()
         
     def _file_exists(self) -> bool:
         """Check if lock file exists."""
@@ -54,7 +56,11 @@ class SingletonJobLock:
         try:
             content = notebookutils.fs.head(self.lock_path, max_bytes=4096)
             logger.debug(f"Lock file content: {content}")
-            return json.loads(content)
+            lock_info = json.loads(content)
+            if not isinstance(lock_info, dict):
+                logger.error("Lock file does not contain a JSON object")
+                return None
+            return lock_info
         except json.JSONDecodeError as e:
             logger.error(f"Lock file exists but contains invalid JSON: {e}")
             return None
@@ -120,7 +126,7 @@ class SingletonJobLock:
         logger.error(f"  Instance ID: {lock_info.get('instance_id', 'unknown')}")
         logger.error("=" * 80)
         logger.error("This job will exit to prevent concurrent streaming operations.")
-        logger.error("To force a new run, manually delete the lock file at:")
+        logger.error("After confirming the previous job has stopped, remove the lock file to allow a new run:")
         logger.error(f"  {self.lock_path}")
         logger.error("=" * 80)
 
@@ -140,40 +146,39 @@ class SingletonJobLock:
 
     def _start_heartbeat(self):
         """Start background thread to update heartbeat periodically."""
-        import threading
-        
         def heartbeat_loop():
-            while not self._stop_heartbeat:
-                time.sleep(self.HEARTBEAT_INTERVAL)
-                if self._stop_heartbeat:
-                    break
+            while not self._stop_heartbeat.wait(self.HEARTBEAT_INTERVAL):
                 self._update_heartbeat()
         
-        self._stop_heartbeat = False
+        self._stop_heartbeat.clear()
         self._heartbeat_thread = threading.Thread(target=heartbeat_loop, daemon=True)
         self._heartbeat_thread.start()
         logger.info(f"Heartbeat thread started (interval: {self.HEARTBEAT_INTERVAL}s)")
 
     def _stop_heartbeat_thread(self):
         """Stop the heartbeat background thread."""
-        self._stop_heartbeat = True
+        self._stop_heartbeat.set()
         if self._heartbeat_thread:
-            self._heartbeat_thread.join(timeout=5)
+            self._heartbeat_thread.join()
             self._heartbeat_thread = None
 
     def _update_heartbeat(self):
         """Update the heartbeat timestamp in the lock file."""
-        try:
+        with self._lock_file_guard:
             lock_info = self._read_lock_file()
-            if lock_info and lock_info.get('instance_id') == self.instance_id:
-                lock_info['heartbeat'] = datetime.now(timezone.utc).isoformat()
-                self._write_lock_file(lock_info, overwrite=True)
+            if lock_info is None:
+                logger.warning("Could not read lock to update heartbeat; leaving it unchanged")
+                return
+            if lock_info.get('instance_id') != self.instance_id:
+                logger.warning("Lock ownership lost - stopping heartbeat")
+                self._stop_heartbeat.set()
+                return
+
+            lock_info['heartbeat'] = datetime.now(timezone.utc).isoformat()
+            if self._write_lock_file(lock_info, overwrite=True):
                 logger.debug("Heartbeat updated")
             else:
-                logger.warning("Lock ownership lost - stopping heartbeat")
-                self._stop_heartbeat = True
-        except Exception as e:
-            logger.warning(f"Failed to update heartbeat: {e}")
+                logger.warning("Failed to write heartbeat")
     
     def acquire(self) -> bool:
         """
@@ -188,30 +193,16 @@ class SingletonJobLock:
             logger.info("Lock file exists, checking if stale...")
             existing_lock = self._read_lock_file()
             
-            # Determine if we should attempt takeover
-            should_takeover = False
             if not existing_lock:
-                # File exists but unreadable/invalid - treat as corrupted
-                logger.warning("Lock file exists but couldn't parse it - treating as corrupted")
-                should_takeover = True
-            elif self._is_lock_stale(existing_lock):
-                logger.warning("=" * 80)
-                logger.warning("STALE LOCK DETECTED - Taking over from crashed/terminated job")
-                logger.warning(f"  Previous holder: {existing_lock.get('instance_id', 'unknown')}")
-                logger.warning(f"  Previous start: {existing_lock.get('started_at', 'unknown')}")
-                logger.warning(f"  Last heartbeat: {existing_lock.get('heartbeat', 'unknown')}")
-                logger.warning("=" * 80)
-                should_takeover = True
-            else:
-                # Lock is held by an active job
-                self._log_lock_holder(existing_lock)
+                # Never remove a lock that could not be read: it may belong to a live run.
+                logger.error("Lock exists but could not be read; refusing acquisition")
                 return False
-            
-            if should_takeover:
-                # Delete the stale lock first, then create new one atomically
-                logger.info("Deleting stale/corrupted lock file...")
-                self._delete_lock_file()
-                time.sleep(1)  # Brief delay to ensure deletion propagates
+
+            if self._is_lock_stale(existing_lock):
+                logger.error("Lock appears stale, but automatic takeover is disabled to prevent concurrent runs")
+                logger.error("Confirm the previous job has stopped before manually removing the lock file")
+            self._log_lock_holder(existing_lock)
+            return False
         
         # Try atomic creation (overwrite=False)
         logger.info("Attempting to create lock file...")
@@ -249,14 +240,15 @@ class SingletonJobLock:
         self._stop_heartbeat_thread()
         
         if self.lock_acquired:
-            # Verify we still own the lock before deleting
-            current_lock = self._read_lock_file()
-            if current_lock and current_lock.get('instance_id') == self.instance_id:
-                if self._delete_lock_file():
-                    logger.info("Lock released successfully")
-                    self.lock_acquired = False
+            # Serialize release with heartbeat writes so a heartbeat cannot recreate the file.
+            with self._lock_file_guard:
+                current_lock = self._read_lock_file()
+                if current_lock and current_lock.get('instance_id') == self.instance_id:
+                    if self._delete_lock_file():
+                        logger.info("Lock released successfully")
+                        self.lock_acquired = False
+                    else:
+                        logger.warning("Failed to release lock - manual cleanup may be required")
                 else:
-                    logger.warning("Failed to release lock - manual cleanup may be required")
-            else:
-                logger.warning("Lock ownership changed - not releasing")
-                self.lock_acquired = False
+                    logger.warning("Lock ownership changed - not releasing")
+                    self.lock_acquired = False
