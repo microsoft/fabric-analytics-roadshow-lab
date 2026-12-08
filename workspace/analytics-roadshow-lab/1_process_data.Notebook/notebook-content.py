@@ -7,10 +7,6 @@
 # META     "name": "synapse_pyspark"
 # META   },
 # META   "dependencies": {
-# META     "environment": {
-# META       "environmentId": "915772e2-8dba-be8f-4ecd-c2f82a8afc65",
-# META       "workspaceId": "60c4c0e4-1e55-44cc-b6c3-860d3bb431ba"
-# META     },
 # META     "lakehouse": {
 # META       "default_lakehouse": "a7c7038f-32a5-45b6-a126-4d3c0ebdf019",
 # META       "default_lakehouse_name": "SalesAndLogisticsLH",
@@ -76,7 +72,7 @@
 # 
 # Before we explore Spark fundamentals, you need to **start the production-grade streaming pipeline** that will process data throughout this lab.
 # 
-# This notebook and the Spark Job Definition use the lab's **streaming_env** environment with **Runtime 2.0 (Spark 4.1, Delta 4.2)**. Make sure the environment has finished publishing before starting either item. After upgrading an existing lab, stop and restart Spark sessions so they load the updated runtime and libraries.
+# Keep this notebook on **Workspace default** so it can use starter pools. Configure the workspace default runtime as **2.0 (Spark 4.1, Delta 4.2)**; do not attach **streaming_env** to this notebook. Only the Spark Job Definition uses **streaming_env**: wait for its libraries to finish publishing before starting the job. Restart existing Spark sessions after changing runtime or environment settings.
 #
 # ### Step 1: Trigger the Spark Job Definition
 # > **Note:** Please read the full instructions for this step before opening the Spark Job Definition.

@@ -1,17 +1,4 @@
 find_replace:
-  # Bind the Spark notebook to the environment installed in this workspace.
-  - find_value: \#\s*META\s+"environmentId":\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
-    replace_value:
-      _ALL_: "$items.Environment.streaming_env.$id"
-    is_regex: "true"
-    item_type: "Notebook"
-    item_name: ["1_process_data"]
-  - find_value: \#\s*META\s+"workspaceId":\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
-    replace_value:
-      _ALL_: "$workspace.$id"
-    is_regex: "true"
-    item_type: "Notebook"
-    item_name: ["1_process_data"]
   # lakehouse GUID matching group 1 of regex pattern to be replaced
   - find_value: \#\s*META\s+"default_lakehouse":\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
     replace_value:

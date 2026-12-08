@@ -46,7 +46,7 @@ fabric_jumpstart.install('analytics-roadshow-lab')
 
 ## Spark runtime and libraries
 
-The lab uses **Fabric Runtime 2.0** (Spark 4.1, Delta Lake 4.2, Python 3.13) with the Native Execution Engine enabled. Both `stream_bronze_and_silver` and `1_process_data` must use the installed `streaming_env` environment, not an unrelated environment or the workspace default.
+The lab uses **Fabric Runtime 2.0** (Spark 4.1, Delta Lake 4.2, Python 3.13) with the Native Execution Engine enabled. The `stream_bronze_and_silver` Spark job uses the installed `streaming_env` environment. Keep `1_process_data` on **Workspace default**, without attaching `streaming_env`, so the notebook can use starter pools. Configure the workspace default runtime as 2.0 before running the notebook.
 
 The environment bundles these libraries:
 
@@ -63,13 +63,13 @@ c350c03affe01f8fa61da1e45d12b7f172dcd001c0d3d08a9dec3a6932301094
 
 `--no-deps` applies only to building the wheel; Fabric must still resolve and publish its dependencies. Do not install replacement `pyspark` or `delta-spark` packages over Fabric's runtime. The job explicitly disables ArcFlow's new automatic Spark configuration and event-driven chaining defaults to retain the lab's existing continuous-stream behavior.
 
-**Upgrading an existing installation:** Stop the streaming job and notebook sessions. In `streaming_env`, select Runtime 2.0, remove the ArcFlow 0.1.2 wheel, upload the bundled 0.1.8 wheel, and retain LakeGen 0.1.9. Save and **Publish**, wait for library publication to succeed, and confirm both Spark items are attached to this environment before restarting them. An environment can show successfully published settings while its libraries are still pending; verify the library publish status too.
+**Upgrading an existing installation:** Stop the streaming job and notebook sessions. In `streaming_env`, select Runtime 2.0, remove the ArcFlow 0.1.2 wheel, upload the bundled 0.1.8 wheel, and retain LakeGen 0.1.9. Save and **Publish**, wait for library publication to succeed, and confirm the Spark job is attached to this environment. Set `1_process_data` back to **Workspace default** and configure the workspace default runtime as 2.0 before restarting it. An environment can show successfully published settings while its libraries are still pending; verify the library publish status too.
 
 Validate existing data and checkpoints in an isolated copy before upgrading an active lab. Do not delete checkpoints to work around an upgrade failure or enable new Delta 4-only table features: the same tables must remain readable by the SQL endpoint and warehouse. Keep a compatible data/checkpoint backup if rollback is required.
 
 ### Compatibility regression
 
-Use an isolated, schema-enabled Fabric lakehouse and a notebook attached to the published environment. Run the contents of `workspace\analytics-roadshow-lab\stream_bronze_and_silver.SparkJobDefinition\Libs\pipeline_config.py`, followed by `tests\runtime_compatibility.py`, then:
+Use an isolated, schema-enabled Fabric lakehouse and a separate validation notebook attached to the published `streaming_env` environment for this test only; keep the lab's `1_process_data` notebook on **Workspace default**. Run the contents of `workspace\analytics-roadshow-lab\stream_bronze_and_silver.SparkJobDefinition\Libs\pipeline_config.py`, followed by `tests\runtime_compatibility.py`, then:
 
 ```python
 results = run_regression(spark, tables)
