@@ -11,7 +11,7 @@ DEPLOYMENT INSTRUCTIONS:
    
 2. In Fabric Workspace:
    - Go to Environment settings
-   - Upload: dist/arcflow-0.1.0-py3-none-any.whl
+   - Upload: dist/arcflow-0.1.8-py3-none-any.whl
    - Add to environment libraries
    
 3. Create Spark Job Definition:
@@ -111,6 +111,9 @@ if __name__ == "__main__":
         'archive_uri': "Files/archive",
         'landing_uri': "Files/landing",
         'trigger_interval': '1 seconds', # default if not set at table level
+        # Retain this lab's continuous streams and explicit Spark configuration.
+        'event_driven_chaining': False,
+        'autoset_spark_configs': False,
         'await_termination': True #await_termination needed to keep Spark job from reaching terminal state
     }
 
