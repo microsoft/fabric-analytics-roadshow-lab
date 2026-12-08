@@ -44,6 +44,29 @@ fabric_jumpstart.install('analytics-roadshow-lab')
 >
 > It will take approximately 8 minutes to install all lab content into your workspace. You will see a success message once done.
 
+## Spark runtime and libraries
+
+The lab uses **Fabric Runtime 2.0** (Spark 4.1, Delta Lake 4.2, Python 3.13) with the Native Execution Engine enabled. The `stream_bronze_and_silver` Spark job uses the installed `streaming_env` environment. Keep `1_process_data` on **Workspace default**, without attaching `streaming_env`, so the notebook can use starter pools. Configure the workspace default runtime as 2.0 before running the notebook.
+
+The environment bundles these libraries:
+
+| Library | Version | Reason |
+| --- | --- | --- |
+| ArcFlow | 0.1.8 | Supports Spark and Delta versions `>=3.5,<5` and `>=3.2,<5`, respectively. The previous 0.1.2 wheel restricted Spark to `<3.6` and Delta to `<3.3`. |
+| LakeGen | 0.1.9 | Retained to preserve the lab's generator APIs and data contracts. |
+
+ArcFlow was built from [upstream commit `f3f3f72c692ce174b30115bd334798dd48865c5f`](https://github.com/mwc360/ArcFlow/commit/f3f3f72c692ce174b30115bd334798dd48865c5f) using `python -m pip wheel --no-deps .`. The bundled `arcflow-0.1.8-py3-none-any.whl` has SHA-256:
+
+```text
+c350c03affe01f8fa61da1e45d12b7f172dcd001c0d3d08a9dec3a6932301094
+```
+
+`--no-deps` applies only to building the wheel; Fabric must still resolve and publish its dependencies. Do not install replacement `pyspark` or `delta-spark` packages over Fabric's runtime. The job explicitly disables ArcFlow's new automatic Spark configuration and event-driven chaining defaults to retain the lab's existing continuous-stream behavior.
+
+**Upgrading an existing installation:** Stop the streaming job and notebook sessions. In `streaming_env`, select Runtime 2.0, remove the ArcFlow 0.1.2 wheel, upload the bundled 0.1.8 wheel, and retain LakeGen 0.1.9. Save and **Publish**, wait for library publication to succeed, and confirm the Spark job is attached to this environment. Set `1_process_data` back to **Workspace default** and configure the workspace default runtime as 2.0 before restarting it. An environment can show successfully published settings while its libraries are still pending; verify the library publish status too.
+
+Validate existing data and checkpoints in an isolated copy before upgrading an active lab. Do not delete checkpoints to work around an upgrade failure or enable new Delta 4-only table features: the same tables must remain readable by the SQL endpoint and warehouse. Keep a compatible data/checkpoint backup if rollback is required.
+
 ## What You Will Build
 - **Landing → Bronze → Silver**: Structured Streaming pipelines that ingest JSON/Parquet files, add audit metadata, and flatten nested shipment payloads.
 - **Gold (Warehouse)**: Dimensional model with schemas `dim` and `fact`, type 1/2-ready dimensions, and fact tables for orders and shipments, loaded via stored procedures and incremental watermarks.

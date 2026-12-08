@@ -72,6 +72,8 @@
 # 
 # Before we explore Spark fundamentals, you need to **start the production-grade streaming pipeline** that will process data throughout this lab.
 # 
+# Keep this notebook on **Workspace default** so it can use starter pools. Configure the workspace default runtime as **2.0 (Spark 4.1, Delta 4.2)**; do not attach **streaming_env** to this notebook. Only the Spark Job Definition uses **streaming_env**: wait for its libraries to finish publishing before starting the job. Restart existing Spark sessions after changing runtime or environment settings.
+#
 # ### Step 1: Trigger the Spark Job Definition
 # > **Note:** Please read the full instructions for this step before opening the Spark Job Definition.
 # 
@@ -1217,7 +1219,7 @@ display(df)
 # Expand your knowledge with these official docs:
 # 
 # - [Microsoft Fabric Documentation](https://learn.microsoft.com/fabric/)
-# - [Spark Structured Streaming Guide](https://archive.apache.org/dist/spark/docs/3.5.2/structured-streaming-programming-guide.html)
+# - [Spark Structured Streaming Guide](https://spark.apache.org/docs/4.1.1/streaming/index.html)
 # - [Delta Lake Best Practices](https://docs.delta.io/latest/best-practices.html)
 # - [Fabric AI Functions](https://learn.microsoft.com/en-us/fabric/data-science/ai-functions/overview)
 # 
