@@ -67,17 +67,6 @@ c350c03affe01f8fa61da1e45d12b7f172dcd001c0d3d08a9dec3a6932301094
 
 Validate existing data and checkpoints in an isolated copy before upgrading an active lab. Do not delete checkpoints to work around an upgrade failure or enable new Delta 4-only table features: the same tables must remain readable by the SQL endpoint and warehouse. Keep a compatible data/checkpoint backup if rollback is required.
 
-### Compatibility regression
-
-Use an isolated, schema-enabled Fabric lakehouse and a separate validation notebook attached to the published `streaming_env` environment for this test only; keep the lab's `1_process_data` notebook on **Workspace default**. Run the contents of `workspace\analytics-roadshow-lab\stream_bronze_and_silver.SparkJobDefinition\Libs\pipeline_config.py`, followed by `tests\runtime_compatibility.py`, then:
-
-```python
-results = run_regression(spark, tables)
-print(results["checkpoint_restart"], results["customer_upsert"])
-```
-
-The harness processes fixed Parquet and nested JSON fixtures through the real ArcFlow pipeline. It checks schemas, business values, timestamp/boolean conversion, keyed updates, and restarting unchanged checkpoints without replay. Each invocation creates uniquely named schemas and paths; it does not reset existing tables or checkpoints. For a Runtime 1.3 comparison, run the same harness in a separate environment with the original ArcFlow 0.1.2 and LakeGen 0.1.9 wheels, then compare the returned `initial` schemas and rows.
-
 ## What You Will Build
 - **Landing → Bronze → Silver**: Structured Streaming pipelines that ingest JSON/Parquet files, add audit metadata, and flatten nested shipment payloads.
 - **Gold (Warehouse)**: Dimensional model with schemas `dim` and `fact`, type 1/2-ready dimensions, and fact tables for orders and shipments, loaded via stored procedures and incremental watermarks.
