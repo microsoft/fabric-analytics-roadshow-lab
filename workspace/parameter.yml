@@ -18,14 +18,6 @@ find_replace:
       _ALL_: "$items.Lakehouse.SalesAndLogisticsLH.$id" # lakehouse GUID (dynamic)
     item_type: "Notebook" # filter on notebook files
 
-  # Spark Job Definition
-  - find_value: \s+"defaultLakehouseArtifactId":\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
-    replace_value:
-      _ALL_: "$items.Lakehouse.SalesAndLogisticsLH.$id" # lakehouse GUID (dynamic)
-    is_regex: "true"
-    item_type: "SparkJobDefinition" # filter on notebook files
-    item_name: ["stream_bronze_and_silver"] # filter on specific notebook files
-
   # Update SJD URL in Notebook Markdown
   - find_value: $sparkJobDefinitionId
     replace_value:
