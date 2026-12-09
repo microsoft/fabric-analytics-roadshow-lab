@@ -73,7 +73,7 @@
 # Before we explore Spark fundamentals, you need to **start the production-grade streaming pipeline** that will process data throughout this lab.
 # 
 # Keep this notebook on **Workspace default** so it can use starter pools. Configure the workspace default runtime as **2.0 (Spark 4.1, Delta 4.2)**; do not attach **streaming_env** to this notebook. Only the Spark Job Definition uses **streaming_env**: wait for its libraries to finish publishing before starting the job. Restart existing Spark sessions after changing runtime or environment settings.
-#
+# 
 # ### Step 1: Trigger the Spark Job Definition
 # > **Note:** Please read the full instructions for this step before opening the Spark Job Definition.
 # 
@@ -755,9 +755,9 @@ DataFrame.benchmark_native_engine = _benchmark_native_engine
 # - 🔎 **Validates formats with regular expressions** - flags malformed event IDs (UUIDs) and tracking numbers
 # - 🔢 **Counts distinct shipments** - a high-cardinality `COUNT(DISTINCT ...)`
 # - 🕐 **Finds the latest scan** - builds a readable `timestamp | employee | device` string and keeps the `MAX()` per group
-#
+# 
 # **Why this query?** NEE delivers the biggest gains on **compute-intensive** work and smaller gains on simple, I/O-bound scans. String functions, regex matching, and aggregations over string values are where the JVM spends most of its CPU time. For example, Spark's JVM hash aggregation can't keep string values like the `MAX()` above in its fixed-width buffers, so it falls back to a slower **sort-based aggregation**. Velox processes all of it natively with vectorized C++ and hash aggregation.
-#
+# 
 # > ℹ️ The query reads a fixed version of the table (`VERSION AS OF`), so the data doesn't change between runs while the stream keeps writing new events.
 # 
 # **Step 1: See the Results**
@@ -834,34 +834,34 @@ df.benchmark_native_engine()
 # - 📦 **Columnar Processing** - Operating on entire columns of data instead of individual rows
 # - 🎯 **Cache-Friendly Operations** - Optimized memory access patterns reduce CPU cache misses
 # - 🚀 **Native Code Execution** - No JVM overhead, garbage collection pauses, or serialization costs
-#
+# 
 # **What Did These Runtime 2.0 Runs Measure?**
-#
+# 
 # These are observations from separate runs, not typical or guaranteed speedups. The plan, input size, pool, and
 # executor scaling all affect the result. In the roadshow-scale join, NEE accelerated some downstream operators,
 # but all six joins remained on the JVM.
-#
+# 
 # | Query and run | Scan-event rows | JVM -> NEE wall time | Measured speedup |
 # |---------------|-----------------|----------------------|------------------|
 # | Shipment-exception join, roadshow-sized input | 1.16M | 2.265 s -> 2.045 s | 1.11x end to end |
 # | Same join, large-data test (first pair) | 123.3M | 59.647 s -> 25.263 s | 2.36x |
 # | Same join, large-data test (later pair)* | 123.3M | 41.454 s -> 11.655 s | 3.56x |
 # | This string/regex data-quality audit | 123.3M | 60.1 s -> 11.7 s (medians) | 5.2x |
-#
+# 
 # The roadshow run's Spark SQL execution durations were 2.139 s and 1.765 s (1.21x); the notebook's wall-clock
 # timer includes surrounding collect overhead, so it reports 1.11x. Both are consistent with a speedup around 1.2x.
 # On the large-data test, the native plan used NEE for all six joins. That test used a different input scale; the
 # later pair also ran with different executor counts (the JVM run scaled from one to five; NEE had five throughout),
 # so its result is not a like-for-like comparison.
-#
+# 
 # The current audit is a separate, compute-heavy workload. Its 5.2x result is a measurement on this 123.3M-row
 # dataset, not an expectation for the old join or for every workload. Re-run the benchmark on your own data and
 # check the executed plan to see which operators actually used NEE.
-#
+# 
 # **Why Benchmark Your Own Workload?** A speedup does not translate directly into the same end-to-end job or cost reduction.
 # The result depends on the operators NEE can execute, the data volume, and the Spark pool's executor availability.
 # In the audit above, the measured median fell from 60.1 s to 11.7 s; other queries can see smaller gains or no gain.
-#
+# 
 # **The Best Part?** 
 # 
 # You don't need to:
