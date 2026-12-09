@@ -78,6 +78,7 @@
 # > **Note:** Please read the full instructions for this step before opening the Spark Job Definition.
 # 
 # 1. **Open Spark Job Definition** - Click here to open: [stream_bronze_and_silver](https://app.powerbi.com/groups/$workspaceId/sparkjobdefinitions/$sparkJobDefinitionId?experience=fabric-developer)
+# 1. **Choose the runtime** - The default command-line arguments are `--max-runtime-seconds 7200` (2 hours). Leave them as-is for the lab, change the seconds for a different duration (for example, `--max-runtime-seconds 1800` for 30 minutes), or set `--max-runtime-seconds 0` for no limit.
 # 1. **Click** the **"Run"** button at the top of the screen
 # 1. **Confirm** the job starts successfully on the Runs tab at the bottom of the screen (you may need to refresh until you'll see a status of "Running")
 # 1. **Return** to this Notebook (1_process_data)
@@ -88,7 +89,7 @@
 # - 🎲 **Generate synthetic data** simulating McMillan's business operations
 # - 📝 **Write JSON and Parquet files** to the Landing zone (folder) of your Lakehouse
 # - ⚡ **Stream data** from Landing → Bronze → Silver zones
-# - 🔄 **Run continuously** for the duration of this lab
+# - 🔄 **Begin graceful shutdown** at the configured runtime limit (2 hours by default)
 # 
 # > ℹ️ **Important:** The job runs in the background. You don't need to wait for it to complete - you can start working through this notebook immediately. The job should take approximately 1.5 minutes to start writing data to `Files/landing/` and another 2-3 minutes for all bronze and silver tables to be initially created and hydrated with data.
 # 
@@ -1191,9 +1192,9 @@ display(df)
 # 
 # ### 🎬 Your Streaming Job Status
 # 
-# **Remember:** Your Spark Job Definition (`StreamBronzeAndSilver`) is still running in the background!
+# Check the **Runs** tab of `stream_bronze_and_silver` to see whether it is still running or has reached its runtime limit.
 # 
-# **Current State:**
+# **While the job is running:**
 # - Generating synthetic data simulating McMillan Industrial Group operations
 # - Processing Landing → Bronze → Silver zones continuously
 # - Data accumulating in Delta tables (query counts to see growth!)
@@ -1201,7 +1202,8 @@ display(df)
 # **What You Can Do:**
 # - **Re-run queries** in this notebook to see growing data volumes in real-time
 # - **Check the Lakehouse** explorer to browse tables and schemas
-# - **Stop the job** when finished (workspace → Spark Job Definition → Cancel)
+# - **Let the job stop automatically.** At the limit, the generator finishes its current write and the streams stop without draining the backlog. A later run resumes from the existing checkpoints.
+# - **Cancel early** only if you need to end the run before its limit (workspace → Spark Job Definition → Cancel). Manual cancellation is not required for the default lab run.
 # 
 # ---
 # 

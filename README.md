@@ -48,6 +48,8 @@ fabric_jumpstart.install('analytics-roadshow-lab')
 
 The lab uses **Fabric Runtime 2.0** (Spark 4.1, Delta Lake 4.2, Python 3.13) with the Native Execution Engine enabled. The `stream_bronze_and_silver` Spark job uses the installed `streaming_env` environment. Keep `1_process_data` on **Workspace default**, without attaching `streaming_env`, so the notebook can use starter pools. Configure the workspace default runtime as 2.0 before running the notebook.
 
+The lab job begins a graceful shutdown after **2 hours**. To change the limit, edit the Spark Job Definition's command-line arguments (`--max-runtime-seconds 7200` by default). Use `0` for an unlimited run; this is also the default when running `main.py` without the argument. At the limit the producer finishes its current write and the streams stop, keeping their checkpoints for the next run.
+
 The environment bundles these libraries:
 
 | Library | Version | Reason |
