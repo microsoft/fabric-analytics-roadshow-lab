@@ -25,7 +25,8 @@ DEPLOYMENT INSTRUCTIONS:
    - Define dimensions
    - Register DataFrame transformation functions with the `@register_zone_transfomer` decorator
    
-5. Run the Spark Job Definition
+5. Run the Spark Job Definition with --max-runtime-seconds 7200 for the lab.
+   Omit the argument or use 0 for an unlimited run.
 
 CONFIGURATION:
 ==============
@@ -41,9 +42,12 @@ from pyspark.sql import SparkSession
 from pipeline_config import tables
 from singleton_lock import SingletonJobLock
 
+import argparse
+from contextlib import ExitStack
 import logging
+import math
 import sys
-import atexit
+import time
 
 # Configure logging
 logging.basicConfig(
@@ -54,9 +58,53 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-if __name__ == "__main__":
 
-    # Step 1: Create Spark Session
+def parse_runtime_seconds(argv=None):
+    parser = argparse.ArgumentParser(description="Stream lab data into Bronze and Silver.")
+    parser.add_argument("--max-runtime-seconds", type=float, default=0,
+                        help="Begin graceful shutdown after this many seconds (0: unlimited).")
+    seconds = parser.parse_args(argv).max_runtime_seconds
+    if not math.isfinite(seconds) or seconds < 0:
+        parser.error("--max-runtime-seconds must be a finite, non-negative number")
+    return seconds
+
+
+def wait_until_deadline(streams, deadline):
+    queries = streams.active
+    while True:
+        remaining = deadline - time.monotonic()
+        # Spark waits in milliseconds. Even after startup exhausts the budget,
+        # check once for failures Spark recorded while registering the queries.
+        timeout = max(0.001, min(remaining, 86400)) if queries else 0.001
+        if streams.awaitAnyTermination(timeout):
+            streams.resetTerminated()
+            active = []
+            for query in queries:
+                if query.isActive:
+                    active.append(query)
+                else:
+                    # availableNow queries finish normally; surface any failure
+                    # that raced with resetTerminated instead of discarding it.
+                    query.awaitTermination()
+            queries = active
+        if not queries or time.monotonic() >= deadline:
+            return
+
+
+def stop_streams(controller):
+    # ArcFlow logs individual stop errors and clears the query list. Retain
+    # the handles so an active or failed stream cannot look like success.
+    queries = list(controller.stream_manager.queries)
+    controller.stop_all()
+    for query in queries:
+        if query.isActive:
+            raise RuntimeError(f"Streaming query {query.name!r} did not stop")
+        query.awaitTermination()
+
+
+def run(max_runtime_seconds):
+    deadline = time.monotonic() + max_runtime_seconds if max_runtime_seconds else None
+    logger.info("Runtime limit: %s", f"{max_runtime_seconds:g} seconds" if deadline is not None else "unlimited")
     spark = (SparkSession
           .builder
           .appName("sjdsampleapp") 
@@ -69,86 +117,67 @@ if __name__ == "__main__":
           .config('spark.native.enabled', True)
           .getOrCreate())
     
-    spark_context = spark.sparkContext
-    spark_context.setLogLevel("ERROR")
+    with ExitStack() as cleanup:
+        cleanup.callback(spark.stop)
+        spark.sparkContext.setLogLevel("ERROR")
 
-    # Step 1.5: Acquire singleton lock to prevent concurrent runs
-    default_workspace_id = notebookutils.runtime.context['currentWorkspaceId']
-    default_lakehouse_id = notebookutils.runtime.context['defaultLakehouseId']
-    onelake_endpoint = spark.sparkContext._jsc.hadoopConfiguration().get("trident.onelake.endpoint").split('//')[1]
-    
-    lock_path = f"abfss://{default_workspace_id}@{onelake_endpoint}/{default_lakehouse_id}/Files/.locks/stream_bronze_and_silver.lock"
-    job_lock = SingletonJobLock(lock_path=lock_path)
-    
-    if not job_lock.acquire():
-        logger.error(
-            "Could not acquire the job lock at %s. If the file remains, remove it manually "
-            "only after confirming the previous run has stopped.",
-            lock_path,
-        )
-        spark.stop()
-        sys.exit(1)
-    
-    # Register cleanup handler to release lock on exit
-    atexit.register(job_lock.release)
+        default_workspace_id = notebookutils.runtime.context['currentWorkspaceId']
+        default_lakehouse_id = notebookutils.runtime.context['defaultLakehouseId']
+        onelake_endpoint = spark.sparkContext._jsc.hadoopConfiguration().get("trident.onelake.endpoint").split('//')[1]
+        lakehouse_uri = f"abfss://{default_workspace_id}@{onelake_endpoint}/{default_lakehouse_id}"
+        lock_path = f"{lakehouse_uri}/Files/.locks/stream_bronze_and_silver.lock"
+        job_lock = SingletonJobLock(lock_path=lock_path)
+        if not job_lock.acquire():
+            logger.error(
+                "Could not acquire the job lock at %s. If the file remains, remove it manually "
+                "only after confirming the previous run has stopped.", lock_path,
+            )
+            sys.exit(1)
+        cleanup.callback(job_lock.release)
 
-    logger.info("=" * 80)
-    logger.info("Starting LakeGen: McMillanDataGen")
-    logger.info("=" * 80)
-    target_folder_uri=f"abfss://{default_workspace_id}@{onelake_endpoint}/{default_lakehouse_id}/Files/landing/"
+        config = {
+            'streaming_enabled': True,
+            'checkpoint_uri': "Files/checkpoints",
+            'archive_uri': "Files/archive",
+            'landing_uri': "Files/landing",
+            'trigger_interval': '1 seconds', # default if not set at table level
+            'event_driven_chaining': False,
+            'autoset_spark_configs': False,
+            'await_termination': deadline is None,
+        }
+        controller = Controller(spark=spark, config=config, table_registry=tables)
+        cleanup.callback(stop_streams, controller)
 
-    logger.info(target_folder_uri)
-    data_gen = McMillanDataGen(
-        target_folder_uri=f"abfss://{default_workspace_id}@{onelake_endpoint}/{default_lakehouse_id}/Files/landing/",
-        output_type_map={
-            "shipment": "json",
-            "shipment_scan_event": "json",
-            "route": "parquet",
-            "servicelevel": "parquet",
-            "facility": "parquet",
-            "exceptiontype": "parquet",
-            "item": "parquet",
-            "customer": "parquet",
-            "order": "parquet",
-        },
-        max_events_per_second=10000,
-        concurrenct_threads=1
-    )
-    data_gen.start(verbose=False)
+        if deadline is None or time.monotonic() < deadline:
+            logger.info("Starting LakeGen: McMillanDataGen")
+            data_gen = McMillanDataGen(
+                target_folder_uri=f"{lakehouse_uri}/Files/landing/",
+                output_type_map={
+                    "shipment": "json",
+                    "shipment_scan_event": "json",
+                    "route": "parquet",
+                    "servicelevel": "parquet",
+                    "facility": "parquet",
+                    "exceptiontype": "parquet",
+                    "item": "parquet",
+                    "customer": "parquet",
+                    "order": "parquet",
+                },
+                max_events_per_second=10000,
+                concurrenct_threads=1
+            )
+            cleanup.callback(data_gen.stop, timeout=None)
+            data_gen.start(verbose=False)
+
+        if deadline is None or time.monotonic() < deadline:
+            logger.info("Starting full ELT pipeline...")
+            controller.run_full_pipeline(zones=['bronze', 'silver'])
+            if deadline is not None:
+                wait_until_deadline(spark.streams, deadline)
+
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.info("Runtime limit reached; stopping the producer and streams.")
 
 
-
-    logger.info("=" * 80)
-    logger.info("Starting ArcFlow ELT Framework")
-    logger.info("=" * 80)
-
-
-    # Configure pipeline
-    config = {
-        'streaming_enabled': True,
-        'checkpoint_uri': "Files/checkpoints",
-        'archive_uri': "Files/archive",
-        'landing_uri': "Files/landing",
-        'trigger_interval': '1 seconds', # default if not set at table level
-        # Retain this lab's continuous streams and explicit Spark configuration.
-        'event_driven_chaining': False,
-        'autoset_spark_configs': False,
-        'await_termination': True #await_termination needed to keep Spark job from reaching terminal state
-    }
-
-    # Step 2: Initialize controller
-    logger.info("Initializing ArcFlow Controller...")
-    controller = Controller(
-        spark=spark,
-        config=config,
-        table_registry=tables
-    )
-    logger.info("✓ Controller initialized")
-
-    # Step 3: Run full pipeline
-    logger.info("Starting full ELT pipeline...")
-    try:
-        controller.run_full_pipeline(zones=['bronze', 'silver'])
-    finally:
-        # Ensure lock is released even if pipeline fails
-        job_lock.release()
+if __name__ == "__main__":
+    run(parse_runtime_seconds())

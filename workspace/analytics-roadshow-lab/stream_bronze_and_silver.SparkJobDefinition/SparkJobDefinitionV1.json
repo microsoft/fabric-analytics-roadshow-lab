@@ -4,7 +4,7 @@
   "mainClass": "",
   "additionalLakehouseIds": [],
   "retryPolicy": null,
-  "commandLineArguments": "",
+  "commandLineArguments": "--max-runtime-seconds 7200",
   "additionalLibraryUris": [
     "pipeline_config.py",
     "singleton_lock.py"
